@@ -1,0 +1,12 @@
+node_modules
+dist
+data
+uploads
+artifacts
+release
+.netlify
+.env
+.env.local
+netlify-source.zip
+*.log
+.git
