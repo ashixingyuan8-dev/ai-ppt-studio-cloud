@@ -15,7 +15,7 @@ import {
   routeParam,
   sameOriginOnly,
 } from '../../server/http.js';
-import { generateOutline, regenerateSlide } from '../../server/ai.js';
+import { regenerateSlide } from '../../server/ai.js';
 import { normalizeGeneratedSlide, normalizeOutline } from '../../server/slides.js';
 import { sanitizeTheme } from '../../server/theme.js';
 import {
@@ -23,11 +23,13 @@ import {
   countUsers,
   createTemplate,
   createUser,
+  createGenerationJob,
   deleteAsset,
   deleteProject,
   deleteTemplate,
   findUserByEmail,
   getAssetRow,
+  getActiveJob,
   getBrandKit,
   getProject,
   insertAsset,
@@ -61,6 +63,7 @@ import {
   getOwnedProject,
   requireOutline,
   runDeckGeneration,
+  runOutlineJob,
   validateProjectSlides,
   aiStatus,
 } from './cloud-service.js';
@@ -112,8 +115,8 @@ async function verifyAssetIds(userId: string, ids: unknown): Promise<string[]> {
   return result;
 }
 
-async function triggerBackground(projectId: string, userId: string): Promise<void> {
-  const work = runDeckGeneration(projectId, userId).catch(() => undefined);
+async function triggerBackground(projectId: string, userId: string, jobId?: string): Promise<void> {
+  const work = runDeckGeneration(projectId, userId, jobId).catch(() => undefined);
   const waitUntil = getWaitUntil();
   // Netlify v2: keep the task alive with waitUntil.
   // Render/local: the Node process owns the task, so return 202 without
@@ -399,39 +402,55 @@ export function createCloudApp() {
     async (req, res) => {
       if (!config.aiConfigured) throw new ApiError(503, 'ai_not_configured', '服务端尚未配置 DeepSeek API。');
       const project = await getOwnedProject(routeParam(req, 'id'), req.user!.id);
-      if (project.status === 'generating' || project.status === 'outlining') {
+      const active = await getActiveJob(project.id, 'outline');
+      if (active) {
+        res.status(202).json({
+          project: await getOwnedProject(project.id, req.user!.id),
+          job: active,
+          alreadyRunning: true,
+          message: '大纲任务已在后台执行，无需重复提交。',
+        });
+        return;
+      }
+      if (project.status === 'generating') {
         throw new ApiError(409, 'project_busy', '项目正在生成中，请稍候。');
       }
       const usage = await usageForUser(req.user!.id);
       canGenerate(usage, 1);
       const promptOverride = asString(req.body?.prompt, 12000);
+      const progress = {
+        stage: 'outline_queued',
+        completed: 0,
+        total: 1,
+        message: '大纲任务已排队，正在后台生成',
+      };
       await updateProject(project.id, req.user!.id, {
         prompt: promptOverride || project.prompt,
         status: 'outlining',
         error: null,
+        progress,
       });
       try {
-        const latest = await getOwnedProject(project.id, req.user!.id);
-        const context = await buildGenerationContext(latest, req.user!.id);
-        const outline = await generateOutline(context);
-        const autoTitle = titleFromPrompt(project.prompt);
-        const title =
-          latest.title === autoTitle || latest.title === '未命名演示' || latest.title.startsWith('未命名')
-            ? outline.title
-            : latest.title;
-        const updated = await updateProject(project.id, req.user!.id, {
-          outline,
-          title,
-          status: 'outline_ready',
-          error: null,
-          progress: null,
+        const { job, created } = await createGenerationJob({
+          projectId: project.id,
+          userId: req.user!.id,
+          kind: 'outline',
         });
-        await recordUsage({ userId: req.user!.id, kind: 'outline', units: 1, projectId: project.id });
-        res.json({ project: updated, outline });
+        void runOutlineJob(job.id).catch((error) => {
+          console.error('[outline-job]', project.id, error);
+        });
+        res.status(202).json({
+          project: await getOwnedProject(project.id, req.user!.id),
+          job,
+          alreadyRunning: !created,
+          message: '大纲任务已开始，页面会显示真实进度。',
+        });
       } catch (error) {
+        const message = error instanceof Error ? error.message : '大纲任务启动失败';
         await updateProject(project.id, req.user!.id, {
-          status: 'draft',
-          error: error instanceof Error ? error.message : '大纲生成失败',
+          status: 'error',
+          error: message,
+          progress: null,
         });
         throw error;
       }
@@ -461,28 +480,53 @@ export function createCloudApp() {
     async (req, res) => {
       if (!config.aiConfigured) throw new ApiError(503, 'ai_not_configured', '服务端尚未配置 DeepSeek API。');
       const project = await getOwnedProject(routeParam(req, 'id'), req.user!.id);
-      if (project.status === 'generating') {
-        throw new ApiError(409, 'generation_in_progress', '这个项目正在生成中，请稍候。');
+      const active = await getActiveJob(project.id, 'slides');
+      if (active) {
+        res.status(202).json({
+          ok: true,
+          alreadyRunning: true,
+          job: active,
+          message: '生成任务已在后台执行，无需重复提交。',
+        });
+        return;
       }
       const outline = requireOutline(project);
       const usage = await usageForUser(req.user!.id);
       canGenerate(usage, outline.slides.length);
+      const progress = {
+        stage: 'starting',
+        completed: 0,
+        total: outline.slides.length,
+        message: '正在准备生成',
+      };
       await updateProject(project.id, req.user!.id, {
         status: 'generating',
         error: null,
-        progress: { stage: 'starting', completed: 0, total: outline.slides.length, message: '正在准备生成' },
+        progress,
       });
       try {
-        await triggerBackground(project.id, req.user!.id);
+        const { job, created } = await createGenerationJob({
+          projectId: project.id,
+          userId: req.user!.id,
+          kind: 'slides',
+        });
+        await triggerBackground(project.id, req.user!.id, job.id);
+        res.status(202).json({
+          ok: true,
+          alreadyRunning: !created,
+          job,
+          message: created ? '生成任务已开始' : '生成任务已在后台执行',
+          slides: outline.slides.length,
+        });
       } catch (error) {
+        const message = error instanceof Error ? error.message : '后台任务启动失败';
         await updateProject(project.id, req.user!.id, {
           status: 'error',
-          error: error instanceof Error ? error.message : '后台任务启动失败',
+          error: message,
           progress: null,
         });
         throw error;
       }
-      res.status(202).json({ ok: true, message: '生成任务已开始', slides: outline.slides.length });
     },
   );
 
