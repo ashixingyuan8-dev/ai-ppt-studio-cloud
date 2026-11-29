@@ -380,12 +380,20 @@ export function createCloudApp() {
     if (req.body?.outline !== undefined) {
       throw new ApiError(400, 'use_outline_endpoint', '请使用大纲接口保存大纲修改。');
     }
-    if (Object.keys(patch).length === 0) {
+    if (Object.keys(patch).length === 0 && req.body?.assetIds === undefined) {
       res.json({ project });
       return;
     }
     patch.exportedAt = null;
-    res.json({ project: await updateProject(project.id, req.user!.id, patch) });
+    await updateProject(project.id, req.user!.id, patch);
+    if (req.body?.assetIds !== undefined) {
+      await attachAssetsToProject(
+        req.user!.id,
+        project.id,
+        await verifyAssetIds(req.user!.id, req.body.assetIds),
+      );
+    }
+    res.json({ project: await getOwnedProject(project.id, req.user!.id) });
   });
 
   app.delete('/api/projects/:id', requireAuth, sameOriginOnly, async (req, res) => {
