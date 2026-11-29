@@ -14,6 +14,8 @@
     "start": "tsx server/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "vitest run",
+    "install:deps": "pnpm install --frozen-lockfile --ignore-scripts && pnpm rebuild esbuild sharp tesseract.js",
+    "verify:local": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify-local.ps1",
     "smoke": "tsx scripts/smoke.ts",
     "verify:pptx": "python scripts/verify_pptx.py",
     "start:cloud": "tsx server/cloud-server.ts",
