@@ -1,0 +1,171 @@
+import type { ThemeTokens } from './types';
+
+/**
+ * Design tokens are shared by the editor preview and the PPTX renderer.
+ * Each theme avoids the generic "purple gradient AI" look: it has a distinct
+ * typographic register, grid rhythm, accent strategy and surface treatment.
+ */
+export const THEMES: ThemeTokens[] = [
+  {
+    id: 'ink-ivory',
+    name: '墨与象牙',
+    nameEn: 'Ink & Ivory',
+    description: '编辑部气质。暖纸底、墨黑标题、朱砂点缀，适合战略汇报与品牌提案。',
+    category: 'Editorial',
+    dark: false,
+    bg: '#F4F0E6',
+    surface: '#E9E2D4',
+    text: '#171614',
+    muted: '#6F675C',
+    accent: '#C4482E',
+    accent2: '#1F4A40',
+    line: '#D6CCBA',
+    titleFont: 'Georgia',
+    bodyFont: 'Microsoft YaHei',
+    displayFont: 'Georgia',
+    motif: 'editorial',
+  },
+  {
+    id: 'atlantic',
+    name: '大西洋',
+    nameEn: 'Atlantic',
+    description: '国际咨询风格。冷白底、深海军蓝与钴蓝，信息密度高但不拥挤。',
+    category: 'Consulting',
+    dark: false,
+    bg: '#F7F8FA',
+    surface: '#E8EEF6',
+    text: '#10233F',
+    muted: '#5D6D82',
+    accent: '#1F5AE0',
+    accent2: '#14806B',
+    line: '#D3DDEA',
+    titleFont: 'Arial',
+    bodyFont: 'Microsoft YaHei',
+    displayFont: 'Arial',
+    motif: 'grid',
+  },
+  {
+    id: 'forest',
+    name: '董事会森林',
+    nameEn: 'Boardroom Forest',
+    description: '克制的自然色。苔绿、米白与古铜金，适合可持续发展与长期战略。',
+    category: 'Corporate',
+    dark: false,
+    bg: '#F1F3EA',
+    surface: '#E1E7D6',
+    text: '#17251C',
+    muted: '#5F6B60',
+    accent: '#2F6B4F',
+    accent2: '#B3833C',
+    line: '#CBD5C1',
+    titleFont: 'Georgia',
+    bodyFont: 'Microsoft YaHei',
+    displayFont: 'Georgia',
+    motif: 'organic',
+  },
+  {
+    id: 'signal',
+    name: '信号红',
+    nameEn: 'Signal',
+    description: '瑞士平面风格。高对比、大网格、红黄信号色，适合产品发布与创意提案。',
+    category: 'Creative',
+    dark: false,
+    bg: '#FAF7F0',
+    surface: '#EEE9DE',
+    text: '#12110F',
+    muted: '#676159',
+    accent: '#DF4828',
+    accent2: '#E8B62C',
+    line: '#D8D0C1',
+    titleFont: 'Arial',
+    bodyFont: 'Microsoft YaHei',
+    displayFont: 'Arial',
+    motif: 'swiss',
+  },
+  {
+    id: 'midnight',
+    name: '午夜金',
+    nameEn: 'Midnight',
+    description: '深色舞台感。墨蓝黑、香槟金与青灰，适合高层闭门会与年度发布。',
+    category: 'Premium',
+    dark: true,
+    bg: '#0C141E',
+    surface: '#16212E',
+    text: '#F3EFE5',
+    muted: '#9BA8B5',
+    accent: '#E5B04B',
+    accent2: '#4EA3A0',
+    line: '#2B3745',
+    titleFont: 'Georgia',
+    bodyFont: 'Microsoft YaHei',
+    displayFont: 'Georgia',
+    motif: 'noir',
+  },
+  {
+    id: 'clay',
+    name: '陶土',
+    nameEn: 'Clay',
+    description: '温暖的人文叙事。陶土红、羊皮纸与鼠尾草绿，适合品牌、文化与人才主题。',
+    category: 'Editorial',
+    dark: false,
+    bg: '#F7F0E9',
+    surface: '#EBDED2',
+    text: '#2C231E',
+    muted: '#78675C',
+    accent: '#A64E38',
+    accent2: '#5F7A6A',
+    line: '#DCCABD',
+    titleFont: 'Georgia',
+    bodyFont: 'Microsoft YaHei',
+    displayFont: 'Georgia',
+    motif: 'warm',
+  },
+];
+
+export const DEFAULT_THEME_ID = 'ink-ivory';
+
+export function getTheme(id: string | undefined): ThemeTokens {
+  return THEMES.find((theme) => theme.id === id) ?? THEMES[0];
+}
+
+export const SCENES: { id: string; label: string; hint: string }[] = [
+  { id: 'general', label: '通用演示', hint: '清晰、有说服力的通用叙事' },
+  { id: 'sales', label: '销售提案', hint: '痛点、方案、价值与行动' },
+  { id: 'investor', label: '融资路演', hint: '机会、产品、市场、模型与团队' },
+  { id: 'report', label: '经营汇报', hint: '结论先行，数据与行动并重' },
+  { id: 'training', label: '培训课件', hint: '学习目标、概念、案例与练习' },
+  { id: 'product', label: '产品发布', hint: '洞察、产品、演示与发布节奏' },
+  { id: 'proposal', label: '商务方案', hint: '需求理解、方案、交付与报价逻辑' },
+];
+
+export const TONE_OPTIONS = [
+  '沉稳、克制、结论先行',
+  '有说服力但不夸张',
+  '数据驱动、咨询顾问口吻',
+  '简洁、现代、国际化',
+  '温暖、有故事感',
+  '高层汇报、直接有力',
+];
+
+export const LANGUAGES = [
+  { id: 'zh', label: '中文' },
+  { id: 'en', label: 'English' },
+  { id: 'bilingual', label: '中英双语' },
+] as const;
+
+export const LAYOUT_LABELS: Record<string, string> = {
+  cover: '封面',
+  agenda: '目录',
+  section: '章节过渡',
+  statement: '核心观点',
+  bullets: '要点列表',
+  'two-column': '双栏对照',
+  metrics: '关键指标',
+  table: '数据表格',
+  chart: '数据图表',
+  flow: '流程步骤',
+  image: '图片叙事',
+  comparison: '方案对比',
+  timeline: '时间线',
+  closing: '结尾行动',
+};
