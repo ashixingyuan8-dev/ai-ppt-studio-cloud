@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: ai-ppt-studio-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: false
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: APP_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_MODEL
+        value: deepseek-chat
+      - key: ALLOW_REGISTRATION
+        value: "false"
+      - key: MAX_UPLOAD_MB
+        value: "5"
+      - key: OCR_ENABLED
+        value: "false"
+      - key: DAILY_AI_LIMIT
+        value: "40"
+      - key: MONTHLY_SLIDE_LIMIT
+        value: "240"
+      - key: TRUST_PROXY
+        value: "1"
