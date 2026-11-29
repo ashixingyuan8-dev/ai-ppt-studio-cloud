@@ -92,6 +92,24 @@ const SCHEMA = [
     exported_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_projects_user_updated ON projects(user_id, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS generation_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    progress_json TEXT,
+    error TEXT,
+    usage_recorded BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_generation_jobs_active
+     ON generation_jobs(project_id, kind)
+     WHERE status IN ('queued', 'running')`,
+  `CREATE INDEX IF NOT EXISTS idx_generation_jobs_status ON generation_jobs(status, updated_at)`,
   `CREATE TABLE IF NOT EXISTS assets (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -141,9 +159,12 @@ const SCHEMA = [
     kind TEXT NOT NULL,
     units INTEGER NOT NULL DEFAULT 1,
     project_id TEXT,
+    job_id TEXT,
     meta_json TEXT,
     created_at TEXT NOT NULL
   )`,
+  `ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS job_id TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_job_id ON usage_events(job_id) WHERE job_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_usage_user_created ON usage_events(user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS exports (
     id TEXT PRIMARY KEY,
@@ -510,8 +531,142 @@ export async function deleteProject(id: string, userId: string): Promise<boolean
   return rows.length > 0;
 }
 
+export interface GenerationJob {
+  id: string;
+  projectId: string;
+  userId: string;
+  kind: 'outline' | 'slides';
+  status: 'queued' | 'running' | 'done' | 'error';
+  progress: Project['progress'];
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface GenerationJobRow {
+  id: string;
+  project_id: string;
+  user_id: string;
+  kind: 'outline' | 'slides';
+  status: 'queued' | 'running' | 'done' | 'error';
+  progress_json: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function jobFromRow(row: GenerationJobRow): GenerationJob {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    userId: row.user_id,
+    kind: row.kind,
+    status: row.status,
+    progress: asJson<Project['progress']>(row.progress_json, null),
+    error: row.error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getActiveJob(
+  projectId: string,
+  kind: 'outline' | 'slides',
+): Promise<GenerationJob | null> {
+  const rows = await q<GenerationJobRow>(
+    `SELECT * FROM generation_jobs
+     WHERE project_id = $1 AND kind = $2 AND status IN ('queued', 'running')
+     ORDER BY created_at DESC LIMIT 1`,
+    [projectId, kind],
+  );
+  return rows[0] ? jobFromRow(rows[0]) : null;
+}
+
+export async function getJob(id: string): Promise<GenerationJob | undefined> {
+  const rows = await q<GenerationJobRow>('SELECT * FROM generation_jobs WHERE id = $1 LIMIT 1', [id]);
+  return rows[0] ? jobFromRow(rows[0]) : undefined;
+}
+
+export async function createGenerationJob(input: {
+  projectId: string;
+  userId: string;
+  kind: 'outline' | 'slides';
+}): Promise<{ job: GenerationJob; created: boolean }> {
+  const existing = await getActiveJob(input.projectId, input.kind);
+  if (existing) return { job: existing, created: false };
+  const time = nowIso();
+  try {
+    const rows = await q<GenerationJobRow>(
+      `INSERT INTO generation_jobs
+       (id, project_id, user_id, kind, status, progress_json, error, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'queued', $5, NULL, $6, $6)
+       RETURNING *`,
+      [
+        newId('job'),
+        input.projectId,
+        input.userId,
+        input.kind,
+        JSON.stringify({ stage: 'queued', completed: 0, total: 1, message: '任务已排队' }),
+        time,
+      ],
+    );
+    return { job: jobFromRow(rows[0]), created: true };
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') {
+      const active = await getActiveJob(input.projectId, input.kind);
+      if (active) return { job: active, created: false };
+    }
+    throw error;
+  }
+}
+
+export async function updateGenerationJob(
+  id: string,
+  patch: {
+    status?: GenerationJob['status'];
+    progress?: Project['progress'];
+    error?: string | null;
+    usageRecorded?: boolean;
+  },
+): Promise<void> {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  const set = (column: string, value: unknown) => {
+    fields.push(`${column} = $${values.length + 1}`);
+    values.push(value);
+  };
+  if (patch.status !== undefined) set('status', patch.status);
+  if (patch.progress !== undefined) set('progress_json', patch.progress ? JSON.stringify(patch.progress) : null);
+  if (patch.error !== undefined) set('error', patch.error);
+  if (patch.usageRecorded !== undefined) set('usage_recorded', patch.usageRecorded);
+  set('updated_at', nowIso());
+  if (patch.status === 'running') set('started_at', nowIso());
+  if (patch.status === 'done' || patch.status === 'error') set('finished_at', nowIso());
+  values.push(id);
+  await q(`UPDATE generation_jobs SET ${fields.join(', ')} WHERE id = $${values.length}`, values);
+}
+
+export async function listInterruptedJobs(): Promise<GenerationJob[]> {
+  const rows = await q<GenerationJobRow>(
+    `SELECT * FROM generation_jobs
+     WHERE status IN ('queued', 'running')
+     ORDER BY created_at ASC`,
+  );
+  return rows.map(jobFromRow);
+}
+
+export async function failInterruptedJobs(): Promise<number> {
+  const rows = await q<{ id: string }>(
+    `UPDATE generation_jobs
+     SET status = 'error', error = '服务重启，任务中断，请重试。', progress_json = NULL, updated_at = $1
+     WHERE status IN ('queued', 'running') RETURNING id`,
+    [nowIso()],
+  );
+  return rows.length;
+}
+
 export async function listInterruptedProjects(
-  limit = 10,
+  limit = 1000,
 ): Promise<{ id: string; user_id: string; status: string }[]> {
   return q<{ id: string; user_id: string; status: string }>(
     `SELECT id, user_id, status FROM projects
@@ -522,11 +677,20 @@ export async function listInterruptedProjects(
 }
 
 export async function failStaleOutlines(): Promise<number> {
+  const time = nowIso();
+  await q(
+    `UPDATE generation_jobs
+     SET status = 'error', error = '服务重启，大纲生成中断，请重试。',
+         progress_json = NULL, updated_at = $1
+     WHERE kind = 'outline' AND status IN ('queued', 'running')`,
+    [time],
+  );
   const rows = await q<{ id: string }>(
     `UPDATE projects
-     SET status = 'draft', error = '服务重启，大纲生成中断，请重新生成。', updated_at = $1
+     SET status = 'draft', error = '服务重启，大纲生成中断，请重新生成。',
+         progress_json = NULL, updated_at = $1
      WHERE status = 'outlining' RETURNING id`,
-    [nowIso()],
+    [time],
   );
   return rows.length;
 }
@@ -702,17 +866,20 @@ export async function recordUsage(input: {
   kind: string;
   units?: number;
   projectId?: string;
+  jobId?: string;
   meta?: Record<string, unknown>;
 }): Promise<void> {
   await q(
-    `INSERT INTO usage_events (id, user_id, kind, units, project_id, meta_json, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `INSERT INTO usage_events (id, user_id, kind, units, project_id, job_id, meta_json, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT DO NOTHING`,
     [
       newId('use'),
       input.userId,
       input.kind,
       input.units ?? 1,
       input.projectId ?? null,
+      input.jobId ?? null,
       input.meta ? JSON.stringify(input.meta) : null,
       nowIso(),
     ],
