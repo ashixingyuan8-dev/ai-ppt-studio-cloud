@@ -6,4 +6,3 @@ onlyBuiltDependencies:
   - esbuild
   - sharp
   - tesseract.js
-dangerouslyAllowAllBuilds: true
